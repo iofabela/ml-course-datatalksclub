@@ -59,7 +59,7 @@ curl -s -X POST http://localhost:9000/2015-03-31/functions/function/invocations 
   -d '{"image_url": "https://habrastorage.org/webt/yf/_d/ok/yf_dokzqy3vcritme8ggnzqlvwa.jpeg"}'
 ```
 
-On Apple Silicon the image is `linux/arm64`. To push it to AWS Lambda, build with `--provenance=false` (see [`AWS_DEPLOY_GUIDE.md`](AWS_DEPLOY_GUIDE.md)).
+On an ARM device (e.g. Apple Silicon) the image is `linux/arm64`. To push it to AWS Lambda, build with `--provenance=false` (see [`AWS_DEPLOY_GUIDE.md`](AWS_DEPLOY_GUIDE.md)).
 
 ## Results
 

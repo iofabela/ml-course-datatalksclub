@@ -16,7 +16,7 @@ Optional and not graded. The goal is to understand each service.
 ## 0. Big picture
 
 ```
-Your Mac (code)  ──scp──▶  EC2 (build image)  ──push──▶  ECR (store image)
+Your Device (code) ─scp─▶  EC2 (build image)  ──push──▶  ECR (store image)
                                                             │
                                     Lambda (runs the image) ◀┘
                                          ▲
@@ -90,7 +90,7 @@ Tip: the repo has a **View push commands** button. Compare it with step 4.
 | Name | `hw9-builder` | |
 | AMI | **Amazon Linux 2023** (64-bit **Arm**) | Comes with AWS CLI and EC2 Instance Connect |
 | Instance type | **t4g.small** (Graviton, arm64, 2 GB) | Builds an arm64 image natively, matching Lambda arm64 |
-| Key pair | Create new → `hw9-key` (.pem) → save it | Needed for `scp`/`ssh` from your Mac |
+| Key pair | Create new → `hw9-key` (.pem) → save it in `~/.ssh/`, **never inside the repo** | Needed for `scp`/`ssh` from your device |
 | Network settings | Allow SSH from **My IP** | Only you can connect |
 | Storage | **20 GiB** gp3 | The 8 GiB default is tight for Docker builds |
 | Advanced details → **IAM instance profile** | `ec2-ecr-builder` | Step 1 role |
@@ -105,11 +105,11 @@ Tip: the repo has a **View push commands** button. Compare it with step 4.
 ### 3.2 Connect
 
 Option A, browser (easiest): select the instance → **Connect** → **EC2 Instance Connect** → **Connect**.
-Option B, from your Mac terminal:
+Option B, from your device terminal:
 
 ```bash
-chmod 400 ~/Downloads/hw9-key.pem
-ssh -i ~/Downloads/hw9-key.pem ec2-user@<PUBLIC_IP>
+chmod 400 ~/.ssh/hw9-key.pem
+ssh -i ~/.ssh/hw9-key.pem ec2-user@<PUBLIC_IP>
 ```
 
 📖 https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-linux-inst-eic.html
@@ -133,7 +133,7 @@ On EC2: `mkdir -p ~/app`
 On your **Device**, from `homeworks/09_serverless/`:
 
 ```bash
-scp -i ~/Downloads/hw9-key.pem \
+scp -i ~/.ssh/hw9-key.pem \
   Dockerfile .dockerignore requirements-lambda.txt lambda_function.py \
   hair_classifier_v1.onnx hair_classifier_v1.onnx.data \
   ec2-user@<PUBLIC_IP>:~/app/
@@ -257,7 +257,7 @@ if isinstance(event.get("body"), str):
 ```
 
 **Do it:** **Configuration** → **Function URL** → **Create function URL** → Auth type **NONE** (public, test only) → **Save**.
-From your Mac:
+From your device:
 
 ```bash
 curl -s -X POST 'https://<url-id>.lambda-url.us-east-2.on.aws/' \
@@ -288,7 +288,7 @@ CLI equivalent (for later):
 aws lambda update-function-code --function-name mlzoomcamp-2026-serverless --image-uri $REPO@sha256:<digest> --publish
 ```
 
-> Building on your Mac with Kiri instead of EC2? Add the same flags:
+> Building on your device with Kiri instead of EC2? Add the same flags:
 > `docker --context kiri buildx build --platform linux/arm64 --provenance=false -t mlzoomcamp-2026-serverless .`
 
 ---
