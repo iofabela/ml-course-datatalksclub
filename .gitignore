@@ -7,3 +7,7 @@ lesson-08/clothing-dataset-small/
 lesson-08-pytorch-workshop/data/clothing-dataset-small/
 # Datasets from homeworks
 data/straight-curly-data
+# Homework 09 model weights (80 MB)
+homeworks/09_serverless/*.onnx.data
+# Private keys (EC2 key pairs)
+*.pem
