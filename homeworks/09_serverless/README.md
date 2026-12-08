@@ -11,10 +11,11 @@
 | [`smoke_test.py`](smoke_test.py) | Local test of the handler without Docker. |
 | [`Dockerfile`](Dockerfile) | Lambda container image (`public.ecr.aws/lambda/python:3.13`). |
 | [`requirements.txt`](requirements.txt) | Pinned dependencies given by the homework. |
-| [`requirements-lambda.txt`](requirements-lambda.txt) | Same pins, exported from `uv.lock` for the container (`pip`). |
+| [`requirements-lambda.txt`](requirements-lambda.txt) | Container dependencies (`pip`), exported from `uv.lock`, except `onnxruntime==1.32.0` (needed on Lambda arm64, see below). |
 | `pyproject.toml`, `uv.lock`, `.python-version` | Standalone uv project (Python 3.13). |
 | `hair_classifier_v1.onnx` + `.onnx.data` | Reference model (graph + weights; must stay side by side). The `.onnx.data` file is git-ignored. |
-| [`AWS_DEPLOY_GUIDE.md`](AWS_DEPLOY_GUIDE.md) | Optional, not graded: deploy to AWS (EC2 → ECR → Lambda). |
+| [`AWS_DEPLOY_GUIDE.md`](AWS_DEPLOY_GUIDE.md) | Optional, not graded: deploy to AWS (EC2 → ECR → Lambda), step by step. |
+| [`images/`](images/) | Screenshots of the AWS deployment (account details redacted). |
 
 ## How to run
 
@@ -78,6 +79,23 @@ Q6 matches Q4 because both use the same model, image, preprocessing and CPU exec
 {"statusCode": 200, "headers": {"Content-Type": "application/json"},
  "body": "{\"straight_probability\": 0.727697, \"straight\": true}"}
 ```
+
+## AWS deployment (optional, not graded)
+
+Deployed to AWS Lambda in `us-east-2` following [`AWS_DEPLOY_GUIDE.md`](AWS_DEPLOY_GUIDE.md): image built on an EC2 Graviton instance (`t4g.small`, arm64), pushed to ECR, run as an arm64 Lambda container function (1024 MB, 30 s) and called through a Function URL.
+
+| Stage | Result |
+| --- | --- |
+| Lambda console test | `statusCode` 200, `straight_probability` 0.727697 |
+| Function URL (`curl` from the device) | `{"straight_probability": 0.727697, "straight": true}` |
+
+![Lambda console test: statusCode 200, straight_probability 0.727697](images/05-lambda-test-success.png)
+
+![Calling the Function URL with curl (URL ID redacted)](images/06-function-url-curl.png)
+
+**Lambda arm64 and ONNX Runtime.** With the homework's `onnxruntime==1.23.2`, the function aborted at start-up (`Runtime.ExitError`). Lambda arm64 doesn't provide `/sys/devices/system/cpu/possible`, and that version crashes when it can't read it (`Attempt to use DefaultLogger but none has been registered`). The fix is in [onnxruntime PR #28230](https://github.com/microsoft/onnxruntime/pull/28230), so `requirements-lambda.txt` uses **`onnxruntime==1.32.0`**. It gives the same prediction (0.727697). The graded answers above use 1.23.2 locally. Running `uv export` again would restore 1.23.2, so keep this line when regenerating the file.
+
+After testing, remove the billable resources (EC2 instance, EBS volume, Function URL, ECR repository) with the cleanup checklist in step 9 of the guide. The IAM roles, security group, key pair and log group are free, so they're optional.
 
 ## Practical idea from this module
 

@@ -94,6 +94,9 @@ Tip: the repo has a **View push commands** button. Compare it with step 4.
 | Network settings | Allow SSH from **My IP** | Only you can connect |
 | Storage | **20 GiB** gp3 | The 8 GiB default is tight for Docker builds |
 | Advanced details → **IAM instance profile** | `ec2-ecr-builder` | Step 1 role |
+| Advanced details → **Credit specification** | **Standard** | No surprise charges; Unlimited may bill surplus CPU when you terminate |
+
+**Advanced details:** change only **IAM instance profile** and **Credit specification**; leave everything else at its default.
 
 → **Launch instance**.
 
@@ -101,6 +104,7 @@ Tip: the repo has a **View push commands** button. Compare it with step 4.
 
 **Check:** Instance state **Running** and Status checks **passed**. Copy the **Public IPv4 address**.
 📖 https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/attach-iam-role.html
+📖 https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/burstable-performance-instances.html (credit specification)
 
 ### 3.2 Connect
 
@@ -127,6 +131,8 @@ docker info     # after reconnecting: works without sudo
 
 📖 https://docs.aws.amazon.com/AmazonECS/latest/developerguide/create-container-image.html
 
+![Installing Docker on Amazon Linux 2023 (arm64 packages)](images/01-ec2-install-docker.png)
+
 ### 3.4 Copy the project files to EC2
 
 On EC2: `mkdir -p ~/app`
@@ -139,6 +145,10 @@ scp -i ~/.ssh/hw9-key.pem \
   ec2-user@<PUBLIC_IP>:~/app/
 ```
 
+> Replace `<PUBLIC_IP>` **including the `< >`** with the instance's **Public IPv4 address** (EC2 → Instances), not your own IP.
+> Run it from `homeworks/09_serverless/`; otherwise `scp` says `stat local "Dockerfile": No such file or directory`.
+> On the first connection, answer `yes` to the host fingerprint question.
+
 *Alternative (faster, learn* `curl` *on servers):* scp only the 4 small files, then download the model on EC2:
 
 ```bash
@@ -148,11 +158,17 @@ curl -LO $BASE/hair_classifier_v1.onnx
 curl -LO $BASE/hair_classifier_v1.onnx.data
 ```
 
-**Check:** `ls -lh ~/app` shows 6 files, and `.onnx.data` is ~77 MB.
+**Check:** `ls -lh ~/app` shows the files, and `.onnx.data` is ~77 MB (`.dockerignore` starts with a dot, so `ls -la` shows it).
+
+![Project files uploaded to ~/app on EC2](images/02-ec2-files-uploaded.png)
 
 ### 3.5 Build and test the image on EC2
 
 **Concept:** `--provenance=false` is **required for Lambda**. Without it, BuildKit adds an attestation manifest that Lambda can't use. Lambda also accepts only **single-architecture** images.
+
+> ⚠️ **arm64 needs `onnxruntime==1.32.0`** in `requirements-lambda.txt` (not the homework's 1.23.2).
+> Lambda arm64 doesn't provide `/sys/devices/system/cpu/possible`, and onnxruntime 1.23.2 aborts at start-up
+> (see [Troubleshooting](#troubleshooting)). The fix is [onnxruntime PR #28230](https://github.com/microsoft/onnxruntime/pull/28230). Same prediction: 0.727697.
 
 ```bash
 cd ~/app
@@ -196,6 +212,9 @@ docker push $REPO:latest
 📖 https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-push-ecr-image.html
 
 > No access keys were configured: `aws` used the EC2 role from step 1. That's the instance profile in action.
+> If the browser terminal reconnects, the variables are lost: run the 3 variable lines again.
+
+![Local test on EC2 (0.727697), then push to ECR with the new digest](images/03-ec2-test-and-push-ecr.png)
 
 ---
 
@@ -218,9 +237,16 @@ docker push $REPO:latest
 5. Permissions: **Create a new role with basic Lambda permissions**
 6. **Create function**
 
+> **Execution role, least privilege:** don't reuse broad roles like `PowerUserRole` or `AccountFullAccessRole`.
+> If the function already exists with one, go to **Configuration → General configuration → Edit → Create new role**:
+> AWS service **Lambda** + policy **`AWSLambdaBasicExecutionRole`** (CloudWatch logs only), e.g. `mlzoomcamp-2026-serverless-lambda-role`.
+> Then refresh the selector, pick it and **Save**.
+
 Then: **Configuration** → **General configuration** → **Edit** → Memory **1024 MB**, Timeout **30 sec** → **Save**.
 
 **Check:** the function state goes **Pending → Active** (Lambda optimizes the image first, so wait a minute).
+
+![Lambda configuration: 1024 MB memory, 30 s timeout](images/04-lambda-configuration.png)
 📖 https://docs.aws.amazon.com/lambda/latest/dg/images-create.html
 📖 https://docs.aws.amazon.com/lambda/latest/dg/foundation-arch.html
 📖 https://docs.aws.amazon.com/lambda/latest/dg/configuration-memory.html · https://docs.aws.amazon.com/lambda/latest/dg/configuration-timeout.html
@@ -244,6 +270,18 @@ Then: **Configuration** → **General configuration** → **Edit** → Memory **
   - 1st run: **Init Duration** present (cold start: model loading)
   - 2nd run: no Init Duration and lower **Duration** (warm)
   - **Max Memory Used**: compare it with the 1024 MB you set
+- **Summary → Code SHA-256** equals the digest you pushed. That's how you confirm which image Lambda runs.
+
+![Lambda console test: statusCode 200, straight_probability 0.727697, Code SHA-256 = pushed digest](images/05-lambda-test-success.png)
+
+### Troubleshooting
+
+| What you see | Cause | Fix |
+|---|---|---|
+| `Runtime.ExitError` / `signal: aborted`, log shows `Error in cpuinfo: failed to parse ... /sys/devices/system/cpu/possible` and `Attempt to use DefaultLogger but none has been registered` | onnxruntime 1.23.2 crashes on **Lambda arm64**, which has no CPU sysfs lists | `onnxruntime==1.32.0` in `requirements-lambda.txt`, rebuild, push, **Deploy new image** (step 8). Or use x86_64 everywhere |
+| Same error after the fix | Lambda still runs the **old digest** | **Image** tab: the URI must end with the new `@sha256:...`. If not, use **Deploy new image** |
+| `Task timed out after 3.00 seconds` | Default timeout | Configuration → General configuration → Timeout **30 s** |
+| `Runtime.InvalidEntrypoint` / `exec format error` | Function architecture ≠ image architecture | Both **arm64** (or both x86_64) |
 
 ---
 
@@ -256,7 +294,8 @@ if isinstance(event.get("body"), str):
     payload = json.loads(event["body"])
 ```
 
-**Do it:** **Configuration** → **Function URL** → **Create function URL** → Auth type **NONE** (public, test only) → **Save**.
+**Do it:** **Configuration** tab → left menu **Function URL** → **Create function URL** → Auth type **NONE** (public, test only) → **Save**.
+The URL doesn't exist until you create it. Afterwards it shows in **Configuration → Function URL** and in the **Function overview** panel.
 From your device:
 
 ```bash
@@ -265,7 +304,9 @@ curl -s -X POST 'https://<url-id>.lambda-url.us-east-2.on.aws/' \
   -d '{"image_url": "https://habrastorage.org/webt/yf/_d/ok/yf_dokzqy3vcritme8ggnzqlvwa.jpeg"}'
 ```
 
-**Check:** you get `{"straight_probability": 0.727697, "straight": true}`.
+**Check:** you get `{"straight_probability": 0.727697, "straight": true}`. It's shorter than the console test: the Function URL turns `statusCode`/`headers` into the real HTTP response and returns only `body`.
+
+![Calling the Function URL with curl from the device (URL ID redacted)](images/06-function-url-curl.png)
 
 > ⚠️ `NONE` = anyone with the URL can call it (and you pay). Delete the URL after testing. `AWS_IAM` is the secure option (signed requests).
 
@@ -295,16 +336,30 @@ aws lambda update-function-code --function-name mlzoomcamp-2026-serverless --ima
 
 ## 9. Cleanup checklist 🧹 (do it the same day)
 
-| # | Resource | Where |
+Region **us-east-2** on every page.
+
+### Required: these can charge you or expose the function
+
+| # | Resource | Where / how | Why |
+|---|---|---|---|
+| 1 | **EC2 instance** `hw9-builder` → **Instance state → Terminate** | EC2 → Instances | 💰 billed **per hour**, do it first |
+| 2 | **EBS volumes**: check none are left (the root volume has *Delete on termination*) | EC2 → Elastic Block Store → Volumes | 💰 per GB-month |
+| 3 | **Elastic IPs / Snapshots**: check none exist (we didn't create any) | EC2 → Elastic IPs · Snapshots | 💰 if present |
+| 4 | **Function URL** → Delete | Lambda → function → Configuration → Function URL | Public with auth `NONE`: anyone with the URL can invoke it on your bill |
+| 5 | **ECR repository** `mlzoomcamp-2026-serverless` (deletes its images) | ECR → Repositories → Delete | 💰 storage, ~340 MB per image (cents/month) |
+
+### Optional: free or practically free, keep them if you'll reuse them
+
+| Resource | Cost | Note |
 |---|---|---|
-| 1 | **EC2 instance** `hw9-builder` → **Terminate** (its root EBS volume is deleted with it) | EC2 → Instances |
-| 2 | Check no leftover **volumes** | EC2 → Elastic Block Store → Volumes |
-| 3 | Function URL + **Lambda function** | Lambda → Functions → Actions → Delete |
-| 4 | **ECR repository** (and its images) | ECR → Repositories → Delete |
-| 5 | **IAM roles**: `ec2-ecr-builder` and the auto-created `mlzoomcamp-2026-serverless-role-...` | IAM → Roles |
-| 6 | **Log group** `/aws/lambda/mlzoomcamp-2026-serverless` | CloudWatch → Log groups |
-| 7 | Optional: key pair `hw9-key`, security group `launch-wizard-*` | EC2 |
-| 8 | Next day: check **Billing → Bills** | Billing |
+| **Lambda function** `mlzoomcamp-2026-serverless` | Free while nobody calls it | Delete it if you deleted the ECR image, or it can't start again |
+| **Log group** `/aws/lambda/mlzoomcamp-2026-serverless` | Free tier covers 5 GB; this is a few KB | Default retention is *Never expire*: delete it or set retention (Actions → Edit retention) to keep things tidy |
+| **IAM roles** `ec2-ecr-builder-IAM`, `mlzoomcamp-2026-serverless-lambda-role` | Free | Narrow permissions (ECR push / logs), only usable by EC2 / Lambda. **Never delete** pre-existing roles like `PowerUserRole` |
+| **Security group** `launch-wizard-1` | Free | Not attached to anything once the instance is gone; delete only after step 1 |
+| **Key pair** `hw9-key` | Free | AWS keeps only the public key. Keep `~/.ssh/hw9-key.pem` to reuse it; if you delete it, also run `ssh-keygen -R <instance-ip>` |
+| **Budget** | Free | **Keep it**: it protects future experiments |
+
+**Final check (next day):** EC2 dashboard shows **0 running instances**, no volumes or Elastic IPs, the Function URL is gone, and **Billing → Bills** only shows cents for the EC2 hours and ECR storage.
 
 ---
 
