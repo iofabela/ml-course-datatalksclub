@@ -35,4 +35,5 @@ exclude = [
     "homeworks/05_deployment",
     "homeworks/09_serverless",
     "lesson-05-workshop",
+    "lesson-09/workshop/lambda-ONNX",
 ]
