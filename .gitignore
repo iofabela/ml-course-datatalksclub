@@ -11,6 +11,7 @@ data/straight-curly-data
 homeworks/09_serverless/*.onnx.data
 # Lesson 09 Keras models (too large to commit)
 lesson-09/workshop/lambda-Keras/models/
+lesson-09/workshop/lambda-Pytorch/models/
 # Private keys (EC2 key pairs)
 *.pem
 # macOS
